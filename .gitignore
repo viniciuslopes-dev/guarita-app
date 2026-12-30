@@ -1,0 +1,14 @@
+.gradle/
+build/
+.kotlin/
+.idea/
+local.properties
+assinatura.properties
+*.jks
+*.keystore
+*.apk
+*.mp4
+*.h264
+*.h265
+.env
+diag.*
