@@ -2,6 +2,8 @@
 
 App Android sem anúncios para câmeras de segurança da família iCSee/XMeye, com reconhecimento de pessoas no próprio celular.
 
+![Quatro telas do Guarita: ao vivo, gravações com pessoas, gravações com animais e desenho das áreas de passagem e invasão](docs/telas.png)
+
 > *Ad-free Android client for iCSee/XMeye PTZ cameras. It tells people from animals on the device, realigns the camera when it loses its position, and backs up clips with people to the owner's Google Drive. Docs and UI are in Brazilian Portuguese.*
 
 Nasceu da vontade de usar a câmera de casa em um app sem anúncios. Foi desenvolvido com o [Claude Code](https://claude.com/claude-code), testando cada etapa em uma câmera de verdade.
