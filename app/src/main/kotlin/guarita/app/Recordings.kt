@@ -45,6 +45,7 @@ private class Wide(val from: LocalDateTime, val to: LocalDateTime, val parts: Li
 /** O que vem antes e depois do video aberto, na lista de onde ele saiu; [run] emenda no seguinte ao terminar. */
 private class Line(val before: Clip?, val after: Clip?, val run: Boolean, val go: (Clip) -> Unit)
 private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
+private val MINUTE = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable internal fun ClipsScreen(cam: Saved, from: Moment?, back: () -> Unit) {
     val context = LocalContext.current; val main = remember { Handler(Looper.getMainLooper()) }
@@ -77,6 +78,9 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
         }
         late = true
     }
+    // Em Tudo, so uma hora fica aberta; as miniaturas da tela passam na frente da analise.
+    var hour by remember { mutableStateOf<Int?>(null) }; val turn = remember { Mutex() }; LaunchedEffect(date) { hour = null }
+    val hours = remember(day) { day?.let { Hours.of(it.all, date) }.orEmpty() }
     // Analisa os prints do mais novo para o mais antigo; para enquanto um video esta aberto.
     // Se a camera cair ou calar, reconecta e tenta de novo a mesma cena; nunca para sem dizer.
     LaunchedEffect(day, open == null, moment == null, again) {
@@ -84,6 +88,7 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
         stuck = null; note = null
         for (c in d.events) {
             if (seen.containsKey(c.file) || failed.containsKey(c.file)) continue
+            while (turn.isLocked) delay(200)
             var tries = 0
             while (true) {
                 val l = try { connect() } catch (e: CancellationException) { throw e } catch (e: Exception) { stuck = e.plain(); return@LaunchedEffect }
@@ -116,9 +121,13 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
         } }; return }
     copy?.let { x -> BackHandler { copy = null }; key(x) { Player(cam, null, Clip(x.id, x.begin, x.begin.plusSeconds(x.seconds), x.bytes), null, { copy = null }) }; return }
     open?.let { (clip, l) -> val list = if (moment == null) listed().sortedBy { it.begin } else emptyList(); val n = list.indexOfFirst { it.file == clip.file }
-        // Ao voltar, a lista fica no ultimo video visto, e nao no topo.
-        val leave = { val at = listed().indexOfFirst { it.file == clip.file }; if (moment == null && at >= 0) scope.launch { if (tab == Tab.ALL) rows.scrollToItem(at) else prints.scrollToItem(at) }; open = null; moment = null }; BackHandler(onBack = leave)
-        Player(cam, l, clip, seen[clip.file]?.photo, leave, line = if (n < 0) null else Line(list.getOrNull(n - 1), list.getOrNull(n + 1), tab == Tab.ALL, show)) {
+        // Ao voltar, a lista fica no ultimo video visto, e nao no topo. Quem abriu no meio de um arquivo volta primeiro ao comeco dele.
+        val leave = {
+            if (moment == null && tab == Tab.ALL) { hour = clip.begin.hour; val at = hours.indexOfFirst { it[0].at.hour == hour }; if (at >= 0) scope.launch { rows.scrollToItem(at) } }
+            else if (moment == null) { val at = listed().indexOfFirst { it.file == clip.file }; if (at >= 0) scope.launch { prints.scrollToItem(at) } }
+            open = null; moment = null
+        }; BackHandler(onBack = leave)
+        Player(cam, l, clip, seen[clip.file]?.photo, leave, line = if (n < 0) null else Line(if (clip.begin > list[n].begin) list[n] else list.getOrNull(n - 1), list.getOrNull(n + 1), tab == Tab.ALL, show)) {
         Chip("Ver trecho completo", icon = Icons.Rounded.Movie, modifier = Modifier.weight(1f)) { val from = clip.begin.minusSeconds(30); wide = Wide(from, maxOf(from.plusMinutes(3), clip.end.plusMinutes(1))) }
     }; return }
 
@@ -152,8 +161,16 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
             error != null -> Middle { Text(error!!, textAlign = TextAlign.Center); Spacer(Modifier.height(16.dp)); Chip("Tentar de novo", on = true) { attempt++ } }
             d == null -> Middle { CircularProgressIndicator(); Text(stage, Modifier.padding(top = 16.dp), Moss) }
             tab == Tab.ALL -> if (d.all.isEmpty()) Middle { Text("Nada gravado neste dia.", color = Moss) } else {
-                val turn = remember { Mutex() }
-                LazyColumn(Modifier.weight(1f), rows, contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottom), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(d.all, { it.file }) { c -> SceneRow(c, seen[c.file], link, turn) { show(c) } } }
+                LazyColumn(Modifier.weight(1f), rows, contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    hours.forEachIndexed { n, marks -> val h = marks[0].at.hour; val opened = h == hour
+                        item(h) { HourRow(marks, d.events.filter { it.begin.hour == h }, seen, opened, link, turn) { hour = if (opened) null else h; if (!opened) scope.launch { rows.animateScrollToItem(n) } } }
+                        if (opened) items(marks.chunked(3), { "$h-${it[0].at}" }) { three -> Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                            three.forEach { m -> val kinds = d.events.filter { it.begin < m.until && it.end > m.at }.mapNotNull { seen[it.file]?.kind }
+                                MarkTile(m, if (Kind.PERSON in kinds) Kind.PERSON else if (Kind.ANIMAL in kinds) Kind.ANIMAL else null, link, turn, Modifier.weight(1f)) { show(m.clip) } }
+                            repeat(3 - three.size) { Spacer(Modifier.weight(1f)) }
+                        } }
+                    }
+                }
             }
             else -> {
                 val kind = if (tab == Tab.PEOPLE) Kind.PERSON else Kind.ANIMAL
@@ -188,22 +205,40 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
 }
 
-@Composable private fun SceneRow(c: Clip, s: Seen?, link: Camera?, turn: Mutex, click: () -> Unit) {
+/** Imagem de um instante, pequena. Carrega so o que esta na tela, uma por vez. */
+@Composable private fun Glance(c: Clip, link: Camera?, turn: Mutex, modifier: Modifier) {
     val context = LocalContext.current
-    // Carrega so o que esta na tela, um por vez.
-    val picture by produceState<ImageBitmap?>(null, c.file, link) { val l = link
+    val picture by produceState<ImageBitmap?>(null, c.file, c.begin, link) { val l = link
+        // Sem trocar de thread antes da fila: assim as novas entram na ordem em que aparecem.
+        if (value == null) Snaps.ready(context, c)?.let { f -> value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(f.path)?.asImageBitmap() } }
         if (value == null && l != null) value = turn.withLock { withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(Snaps.opening(context, l, c).path)?.asImageBitmap() }.onFailure { android.util.Log.w("Guarita", "inicio", it) }.getOrNull() } } }
+    Box(modifier.background(Night), Alignment.Center) { picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.PlayArrow, null, tint = Moss) }
+}
+
+/** Uma hora do dia: a imagem de quando ela comecou e o que apareceu nela. */
+@Composable private fun HourRow(marks: List<Mark>, scenes: List<Clip>, seen: Map<String, Seen>, opened: Boolean, link: Camera?, turn: Mutex, click: () -> Unit) {
+    val first = marks[0]; val people = scenes.count { seen[it.file]?.kind == Kind.PERSON }; val animals = scenes.count { seen[it.file]?.kind == Kind.ANIMAL }
     Surface(click, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = Panel, contentColor = Mist) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(128.dp, 72.dp).clip(RoundedCornerShape(10.dp)).background(Night), Alignment.Center) { picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.PlayArrow, null, tint = Moss) }
+            Glance(first.clip, link, turn, Modifier.size(128.dp, 72.dp).clip(RoundedCornerShape(10.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                Text(c.begin.format(HOUR), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text(clock(c.seconds) + (if (c.bytes > 0) "  \u00b7  %.0f MB".format(maxOf(1.0, c.bytes / 1048576.0)) else ""), color = Moss, fontSize = 13.sp)
-                when (s?.kind) { Kind.PERSON -> Text("Pessoa", color = Lamp, fontSize = 13.sp, fontWeight = FontWeight.SemiBold); Kind.ANIMAL -> Text("Animal", color = Moss, fontSize = 13.sp); else -> if (c.file.contains("[M]")) Text("Movimento", color = Moss, fontSize = 13.sp) }
+                Text("%dh".format(first.at.hour), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                if (people > 0) Text(if (people == 1) "Pessoa" else "Pessoa \u00b7 ${people}x", color = Lamp, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                else Text(if (animals > 0) (if (animals == 1) "Animal" else "Animal \u00b7 ${animals}x") else if (scenes.isEmpty()) "Sem movimento" else "Movimento", color = Moss, fontSize = 13.sp)
             }
+            Icon(if (opened) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (opened) "Fechar a hora" else "Abrir a hora", Modifier.padding(end = 6.dp), tint = if (opened) Lamp else Moss)
         }
     }
 }
+
+@Composable private fun MarkTile(m: Mark, kind: Kind?, link: Camera?, turn: Mutex, modifier: Modifier, click: () -> Unit) =
+    Surface(click, modifier, shape = RoundedCornerShape(12.dp), color = Panel, contentColor = Mist) { Column {
+        Glance(m.clip, link, turn, Modifier.fillMaxWidth().aspectRatio(16f / 10))
+        Row(Modifier.fillMaxWidth().padding(10.dp, 7.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(m.at.format(MINUTE), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            if (kind == Kind.PERSON) Icon(Icons.Rounded.Person, "Pessoa", Modifier.size(16.dp), tint = Lamp) else if (kind == Kind.ANIMAL) Icon(Icons.Rounded.Pets, "Animal", Modifier.size(14.dp), tint = Moss)
+        }
+    } }
 internal fun clock(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 
 /** O que vale para todos os videos seguidos: tela cheia e velocidade nao voltam ao inicio a cada troca. */
@@ -249,7 +284,7 @@ internal fun clock(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s /
     val total = maxOf(clip.seconds, length / 1_000_000)
     val time = (if (parts != null || line?.run == true) "${clip.begin.plusSeconds(at / 1_000_000).format(HOUR)}  \u00b7  " else "") + "${clock(at / 1_000_000)},${at / 100_000 % 10} de ${clock(total)}"
     val bar: @Composable () -> Unit = { Slider(if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f, { drag = true; go((it * length).toLong()) }, enabled = length > 0, onValueChangeFinished = { drag = false }) }
-    val keys: @Composable () -> Unit = { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+    val keys: @Composable () -> Unit = { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
         line?.let { l -> Round(Icons.Rounded.SkipPrevious, l.before?.let { "V\u00eddeo anterior, ${it.begin.format(HOUR)}" } ?: "Sem v\u00eddeo anterior", 52, on = l.before != null) { l.before?.let(l.go) } }
         Round(Icons.Rounded.Replay5, "Voltar 5 segundos", 52) { go(at - 5_000_000) }
         Round(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pausar" else "Tocar", 68, true) { play(!playing) }

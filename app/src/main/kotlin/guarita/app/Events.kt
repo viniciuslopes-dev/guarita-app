@@ -66,15 +66,18 @@ object Snaps {
             return Backup.Presence(first / 1000, last / 1000)
         } finally { r.release() } }
 
-    /** Primeira imagem de uma gravacao: baixa so o comeco do arquivo. */
+    private fun start(context: Context, clip: Clip) = File(context.cacheDir, "hora_${clip.begin.format(STAMP)}_" + cached(context, clip).name)
+    /** A imagem de [opening], se ja estiver no celular. */
+    fun ready(context: Context, clip: Clip): File? = start(context, clip).takeIf { it.length() > 0 }
+    /** Imagem de quando a gravacao (ou o pedaco dela, com [Clip.begin] no meio) comeca: baixa so ate o primeiro quadro inteiro. */
     fun opening(context: Context, link: Camera, clip: Clip): File {
-        val f = cached(context, clip); if (f.length() > 0) return f
+        val f = start(context, clip); if (f.length() > 0) return f; val t0 = System.nanoTime()
         val mp4 = File.createTempFile("inicio", ".mp4", context.cacheDir)
         try {
             ClipFile(File.createTempFile("inicio", ".bin", context.cacheDir)).use { part ->
                 var got = 0
-                link.download(clip, 8_000) { b -> part.add(b); got += b.size; part.videoCount < 2 && got < 3_000_000 }
-                part.saveMp4(mp4, sound = false)
+                link.download(clip, 8_000) { b -> part.add(b); got += b.size; (part.videoCount < 2 || (0 until part.count).none { part.item(it)!!.key }) && got < 3_000_000 }
+                part.saveMp4(mp4, sound = false); android.util.Log.i("Guarita", "miniatura ${clip.begin}: ${got / 1024} KB em ${(System.nanoTime() - t0) / 1_000_000} ms")
             }
             val r = MediaMetadataRetriever()
             val frame = try { r.setDataSource(mp4.path); r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) } finally { r.release() }

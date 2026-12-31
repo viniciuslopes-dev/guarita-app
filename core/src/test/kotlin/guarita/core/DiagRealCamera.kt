@@ -63,4 +63,19 @@ class DiagRealCamera {
             try { cam.savePlace(6, "Port\u00e3o e \u00e1rea"); println("DIAG criada: ${cam.places().find { it.id == 6 }}") } finally { cam.erasePlace(6) }
             println("DIAG igual ao inicio: ${cam.places() == before}") }
     }
+
+    /** Imagem do meio de um arquivo: quanto demora e se cai no instante pedido. So le. CAM_HOST, CAM_USER, CAM_PASS e CAM_HOURS=1. Grava em build/diag. */
+    @Test fun miniaturas() {
+        val host = System.getenv("CAM_HOST") ?: return; if (System.getenv("CAM_HOURS") != "1") return
+        val dir = java.io.File("build/diag").apply { mkdirs() }; val day = java.time.LocalDate.now()
+        Camera(TcpLink(host)).use { cam -> cam.login(System.getenv("CAM_USER") ?: "guarita", System.getenv("CAM_PASS") ?: "")
+            var t0 = System.nanoTime(); fun ms() = (System.nanoTime() - t0) / 1_000_000
+            val hours = Hours.of(cam.clips(day), day); println("DIAG lista do dia: ${hours.size} horas em ${ms()} ms")
+            for (m in hours.take(4).map { it[0] } + hours.last().take(6)) {
+                t0 = System.nanoTime(); val parser = MediaParser(); val out = java.io.ByteArrayOutputStream(); var codec = ""; var got = 0; var key = false; var skipped = 0
+                runCatching { cam.download(m.clip, 8_000) { b -> got += b.size; parser.feed(b) { s -> if (s is VideoSample) { if (s.key) key = true; if (key) { out.write(s.data); codec = s.codec.name } else skipped++ } }; !key && got < 3_000_000 } }.onFailure { println("DIAG falhou ${m.at}: $it") }
+                java.io.File(dir, "${m.at.toLocalTime().toString().replace(":", "")}.$codec").writeBytes(out.toByteArray())
+                println("DIAG ${m.at} arquivo ${m.clip.file.takeLast(28)} recorte=${m.clip.bytes == 0L}: ${got / 1024} KB, $skipped antes do inteiro, ${ms()} ms") }
+        }
+    }
 }
