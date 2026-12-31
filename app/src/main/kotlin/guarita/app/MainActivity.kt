@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -250,9 +251,10 @@ private fun grabThumb(context: Context, id: String, view: SurfaceView, main: Han
 
 /** Area de video, com pinca para aproximar. */
 @Composable internal fun Picture(out: Painter, ratio: Float, modifier: Modifier, onView: (SurfaceView) -> Unit = {}, tap: () -> Unit = {}) {
-    var zoom by remember { mutableFloatStateOf(1f) }; var pan by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    Box(modifier.background(Color.Black).clipToBounds().pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 5f); val mx = size.width * (zoom - 1) / 2; val my = size.height * (zoom - 1) / 2; pan = androidx.compose.ui.geometry.Offset((pan.x + p.x).coerceIn(-mx, mx), (pan.y + p.y).coerceIn(-my, my)) } }
-        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; pan = androidx.compose.ui.geometry.Offset.Zero }, onTap = { tap() }) }, Alignment.Center) {
+    var zoom by remember { mutableFloatStateOf(1f) }; var pan by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }; val touch by rememberUpdatedState(tap)
+    // Mudou de tamanho (entrou ou saiu da tela cheia): volta a mostrar a imagem inteira.
+    Box(modifier.onSizeChanged { zoom = 1f; pan = androidx.compose.ui.geometry.Offset.Zero }.background(Color.Black).clipToBounds().pointerInput(Unit) { detectTransformGestures { _, p, z, _ -> zoom = (zoom * z).coerceIn(1f, 5f); val mx = size.width * (zoom - 1) / 2; val my = size.height * (zoom - 1) / 2; pan = androidx.compose.ui.geometry.Offset((pan.x + p.x).coerceIn(-mx, mx), (pan.y + p.y).coerceIn(-my, my)) } }
+        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; pan = androidx.compose.ui.geometry.Offset.Zero }, onTap = { touch() }) }, Alignment.Center) {
         AndroidView({ ctx -> SurfaceView(ctx).also { v -> onView(v); v.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) = out.attach(h.surface); override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}; override fun surfaceDestroyed(h: SurfaceHolder) = out.attach(null) }) } },
             Modifier.aspectRatio(ratio).graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
@@ -262,7 +264,7 @@ private fun grabThumb(context: Context, id: String, view: SurfaceView, main: Han
 @Composable private fun Live(cam: Saved, back: () -> Unit, clips: () -> Unit, edit: () -> Unit, areas: () -> Unit) {
     val context = LocalContext.current; val activity = context as ComponentActivity; val scope = rememberCoroutineScope(); val main = remember { Handler(Looper.getMainLooper()) }
     var status by remember { mutableStateOf<String?>("Conectando") }; var error by remember { mutableStateOf<CameraException?>(null) }; var link by remember { mutableStateOf<Camera?>(null) }
-    var high by remember { mutableStateOf(false) }; var sound by remember { mutableStateOf(false) }; var talking by remember { mutableStateOf(false) }; var full by remember { mutableStateOf(false) }
+    var high by remember { mutableStateOf(false) }; var sound by remember { mutableStateOf(false) }; var talking by remember { mutableStateOf(false) }; val screen = rememberFull(); val full = screen.on
     var ratio by remember { mutableFloatStateOf(16f / 9) }; var attempt by remember { mutableIntStateOf(0) }; var view by remember { mutableStateOf<SurfaceView?>(null) }; var places by remember { mutableStateOf(false) }
     val out = remember { VideoOut({ w, h -> main.post { if (w > 0 && h > 0) ratio = w.toFloat() / h } }, { main.post { status = null } }) }; val speaker = remember { Speaker() }
     DisposableEffect(Unit) { activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); speaker.close(); Thread { out.close() }.start() } }
@@ -293,12 +295,6 @@ private fun grabThumb(context: Context, id: String, view: SurfaceView, main: Han
     }
     LaunchedEffect(sound) { speaker.on = sound }
     LaunchedEffect(status, view) { if (status == null) while (isActive) { delay(1500); view?.let { grabThumb(context, cam.id, it, main) }; delay(20_000) } }
-    DisposableEffect(full) {
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (full) { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; bars.hide(WindowInsetsCompat.Type.systemBars()) }
-        onDispose { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED; bars.show(WindowInsetsCompat.Type.systemBars()) }
-    }
-    BackHandler(full) { full = false }
     fun act(block: (Camera) -> Unit) { val l = link ?: return; scope.launch(Dispatchers.IO) { try { block(l) } catch (e: Exception) { main.post { context.say(e.plain()) } } } }
     var moved by remember { mutableLongStateOf(0) }; fun steer(block: (Camera) -> Unit) { moved = System.currentTimeMillis(); Keeper.park(context, cam.id, true); act(block) }
     androidx.lifecycle.compose.LifecycleStartEffect(Unit) { Keeper.watching++; onStopOrDispose { Keeper.watching-- } }
@@ -330,7 +326,7 @@ private fun grabThumb(context: Context, id: String, view: SurfaceView, main: Han
                     Text(if (link?.remote == true) "Ao vivo \u00b7 remoto" else "Ao vivo \u00b7 rede local", color = Lamp, fontSize = 12.sp)
                 }
             }
-            Surface({ full = !full }, Modifier.align(Alignment.BottomEnd).padding(10.dp).size(48.dp), shape = CircleShape, color = Night.copy(alpha = .7f)) { Box(contentAlignment = Alignment.Center) { Icon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Sair da tela cheia" else "Tela cheia", tint = Mist) } }
+            Surface(screen.toggle, Modifier.align(Alignment.BottomEnd).padding(10.dp).size(48.dp), shape = CircleShape, color = Night.copy(alpha = .7f)) { Box(contentAlignment = Alignment.Center) { Icon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Sair da tela cheia" else "Tela cheia", tint = Mist) } }
             if (full) Pad(link != null, cam.flipped, ::steer, Modifier.align(Alignment.CenterStart).padding(24.dp).alpha(.75f), 132.dp)
         }
         val down = rememberScrollState(); val step = with(androidx.compose.ui.platform.LocalDensity.current) { 330.dp.toPx() }

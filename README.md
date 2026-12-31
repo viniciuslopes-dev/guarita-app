@@ -12,7 +12,7 @@ Nasceu da vontade de usar a câmera de casa em um app sem anúncios. Foi desenvo
 
 - **Ao vivo** em qualidade leve ou HD, com áudio, fala pela câmera e movimento
 - **Aviso quando aparece uma pessoa.** Um modelo de IA confere as fotos no celular antes de tocar, para cachorro não virar alarme
-- **Gravações** separadas em Pessoas, Animais e Tudo, com foto de cada cena e velocidade de ¼x a 4x
+- **Gravações** separadas em Pessoas, Animais e Tudo, com foto de cada cena, velocidade de ¼x a 4x e tela cheia; em Tudo, um vídeo segue no outro
 - **Áreas de passagem e de invasão**, que continuam no lugar quando a câmera gira
 - **Posição principal que se corrige sozinha** quando o motor da câmera perde a conta dos passos
 - **Cópia no Google Drive** só das cenas com pessoa, com limite de espaço e limpeza automática

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -20,7 +21,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +42,8 @@ import java.util.Locale
 private enum class Tab(val label: String) { PEOPLE("Pessoas"), ANIMALS("Animais"), ALL("Tudo"), CLOUD("Nuvem") }
 private class Day(val events: List<Clip>, val photos: List<Clip>, val all: List<Clip>)
 private class Wide(val from: LocalDateTime, val to: LocalDateTime, val parts: List<Clip> = emptyList(), val link: Camera? = null)
+/** O que vem antes e depois do video aberto, na lista de onde ele saiu; [run] emenda no seguinte ao terminar. */
+private class Line(val before: Clip?, val after: Clip?, val run: Boolean, val go: (Clip) -> Unit)
 private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 @Composable internal fun ClipsScreen(cam: Saved, from: Moment?, back: () -> Unit) {
@@ -94,6 +99,8 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
         }
     }
     val show: (Clip) -> Unit = { c -> scope.launch { try { val l = connect(); open = c to l } catch (e: CancellationException) { throw e } catch (e: Exception) { context.say(e.plain()) } } }
+    val rows = rememberLazyListState(); val prints = rememberLazyGridState()
+    fun listed(): List<Clip> { val d = day ?: return emptyList(); return when (tab) { Tab.ALL -> d.all; Tab.PEOPLE -> d.events.filter { seen[it.file]?.kind == Kind.PERSON }; Tab.ANIMALS -> d.events.filter { seen[it.file]?.kind == Kind.ANIMAL }; Tab.CLOUD -> emptyList() } }
     // Trecho completo: a gravacao seguida em volta da cena, sem os cortes por movimento.
     LaunchedEffect(wide) { val w = wide ?: return@LaunchedEffect; if (w.link != null) return@LaunchedEffect
         try { val l = connect(); val known = day?.all.orEmpty()
@@ -103,12 +110,15 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
         } catch (e: CancellationException) { throw e } catch (e: Exception) { context.say(e.plain()); wide = null } }
     wide?.let { w -> BackHandler { wide = null }
         if (w.link == null) Column(Modifier.fillMaxSize()) { Top("Trecho completo", { wide = null }); Middle { CircularProgressIndicator(); Text("Buscando o trecho das ${w.from.format(HOUR)}", Modifier.padding(top = 16.dp), Moss) } }
-        else key(w) { ClipPlayer(cam, w.link, Clip(w.parts[0].file, w.parts[0].begin, w.parts.last().end, 0), null, { wide = null }, w.parts) {
+        else key(w) { Player(cam, w.link, Clip(w.parts[0].file, w.parts[0].begin, w.parts.last().end, 0), null, { wide = null }, w.parts) {
             Chip("3 min antes", modifier = Modifier.weight(1f)) { wide = Wide(w.from.minusMinutes(3), w.from) }
             Chip("3 min depois", enabled = w.to < LocalDateTime.now(), modifier = Modifier.weight(1f)) { wide = Wide(w.to, w.to.plusMinutes(3)) }
         } }; return }
-    copy?.let { x -> BackHandler { copy = null }; key(x) { ClipPlayer(cam, null, Clip(x.id, x.begin, x.begin.plusSeconds(x.seconds), x.bytes), null, { copy = null }) }; return }
-    open?.let { (clip, l) -> val leave = { open = null; moment = null }; BackHandler(onBack = leave); ClipPlayer(cam, l, clip, seen[clip.file]?.photo, leave) {
+    copy?.let { x -> BackHandler { copy = null }; key(x) { Player(cam, null, Clip(x.id, x.begin, x.begin.plusSeconds(x.seconds), x.bytes), null, { copy = null }) }; return }
+    open?.let { (clip, l) -> val list = if (moment == null) listed().sortedBy { it.begin } else emptyList(); val n = list.indexOfFirst { it.file == clip.file }
+        // Ao voltar, a lista fica no ultimo video visto, e nao no topo.
+        val leave = { val at = listed().indexOfFirst { it.file == clip.file }; if (moment == null && at >= 0) scope.launch { if (tab == Tab.ALL) rows.scrollToItem(at) else prints.scrollToItem(at) }; open = null; moment = null }; BackHandler(onBack = leave)
+        Player(cam, l, clip, seen[clip.file]?.photo, leave, line = if (n < 0) null else Line(list.getOrNull(n - 1), list.getOrNull(n + 1), tab == Tab.ALL, show)) {
         Chip("Ver trecho completo", icon = Icons.Rounded.Movie, modifier = Modifier.weight(1f)) { val from = clip.begin.minusSeconds(30); wide = Wide(from, maxOf(from.plusMinutes(3), clip.end.plusMinutes(1))) }
     }; return }
 
@@ -143,7 +153,7 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
             d == null -> Middle { CircularProgressIndicator(); Text(stage, Modifier.padding(top = 16.dp), Moss) }
             tab == Tab.ALL -> if (d.all.isEmpty()) Middle { Text("Nada gravado neste dia.", color = Moss) } else {
                 val turn = remember { Mutex() }
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottom), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(d.all, { it.file }) { c -> SceneRow(c, seen[c.file], link, turn) { show(c) } } }
+                LazyColumn(Modifier.weight(1f), rows, contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottom), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(d.all, { it.file }) { c -> SceneRow(c, seen[c.file], link, turn) { show(c) } } }
             }
             else -> {
                 val kind = if (tab == Tab.PEOPLE) Kind.PERSON else Kind.ANIMAL
@@ -158,7 +168,7 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
                     Text(if (missed == 1) "1 cena n\u00e3o p\u00f4de ser conferida. Ela est\u00e1 em Tudo." else "$missed cenas n\u00e3o puderam ser conferidas. Elas est\u00e3o em Tudo.", Modifier.weight(1f), Moss, 13.sp); Chip("Repetir") { failed.clear(); again++ }
                 }
                 if (found.isEmpty() && left == 0 && missed == 0) Middle { Text(if (tab == Tab.PEOPLE) "Nenhuma pessoa neste dia." else "Nenhum animal neste dia.", color = Moss) }
-                else LazyVerticalGrid(GridCells.Fixed(2), Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottom), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                else LazyVerticalGrid(GridCells.Fixed(2), Modifier.weight(1f), prints, contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottom), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(found, { it.file }) { c -> Print(c, seen.getValue(c.file)) { show(c) } }
                 }
             }
@@ -196,12 +206,18 @@ private val HOUR = DateTimeFormatter.ofPattern("HH:mm:ss")
 }
 internal fun clock(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 
-@Composable private fun ClipPlayer(cam: Saved, link: Camera?, clip: Clip, poster: File?, back: () -> Unit, parts: List<Clip>? = null, extra: @Composable RowScope.() -> Unit = {}) {
+/** O que vale para todos os videos seguidos: tela cheia e velocidade nao voltam ao inicio a cada troca. */
+@Composable private fun Player(cam: Saved, link: Camera?, clip: Clip, poster: File?, back: () -> Unit, parts: List<Clip>? = null, line: Line? = null, extra: @Composable RowScope.() -> Unit = {}) {
+    val full = rememberFull(); val speed = remember { mutableFloatStateOf(1f) }
+    key(clip.file, clip.begin) { ClipPlayer(cam, link, clip, poster, back, parts, line, full, speed, extra) }
+}
+
+@Composable private fun ClipPlayer(cam: Saved, link: Camera?, clip: Clip, poster: File?, back: () -> Unit, parts: List<Clip>?, line: Line?, full: Full, pace: MutableFloatState, extra: @Composable RowScope.() -> Unit) {
     val context = LocalContext.current; val scope = rememberCoroutineScope(); val main = remember { Handler(Looper.getMainLooper()) }
     var file by remember { mutableStateOf(ClipFile(File.createTempFile("clipe", ".bin", context.cacheDir))) }; var fixing by remember { mutableStateOf(false) }
     var ratio by remember { mutableFloatStateOf(16f / 9) }; var started by remember { mutableStateOf(false) }
-    var playing by remember { mutableStateOf(true) }; var speed by remember { mutableFloatStateOf(1f) }; var at by remember { mutableLongStateOf(0L) }; var drag by remember { mutableStateOf(false) }
-    val out = remember { Playback(file, { w, h -> main.post { if (w > 0 && h > 0) ratio = w.toFloat() / h } }, { t -> main.post { started = true; if (!drag) at = t } }, { main.post { playing = false } }) }
+    var playing by remember { mutableStateOf(true) }; var speed by pace; var ended by remember { mutableStateOf(false) }; var at by remember { mutableLongStateOf(0L) }; var drag by remember { mutableStateOf(false) }
+    val out = remember { Playback(file, { w, h -> main.post { if (w > 0 && h > 0) ratio = w.toFloat() / h } }, { t -> main.post { started = true; if (!drag) at = t } }, { main.post { playing = false; ended = true } }).also { it.speed = pace.floatValue } }
     val still = remember(poster) { poster?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() } }
     var got by remember { mutableLongStateOf(0L) }; var done by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }; var length by remember { mutableLongStateOf(0L) }; var saving by remember { mutableStateOf(false) }
     val alive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }; val busy = remember { java.util.concurrent.locks.ReentrantLock() }
@@ -223,24 +239,42 @@ internal fun clock(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s /
         } catch (e: Exception) { android.util.Log.w("Guarita", "video", e); main.post { error = if (link == null) Cloud.explain(e) else e.plain() } } finally { busy.unlock() } }.start()
         onDispose { alive.set(false); Thread { busy.lock(); out.close(); file.close(); busy.unlock() }.start() }
     }
-    fun play(on: Boolean) { if (on && done && at >= length - 400_000) { at = 0; out.seek(0) }; playing = on; out.playing = on }
-    fun go(us: Long) { at = us.coerceIn(0, length); out.seek(at) }
+    fun play(on: Boolean) { if (on && done && at >= length - 400_000) { at = 0; out.seek(0) }; ended = false; playing = on; out.playing = on }
+    fun go(us: Long) { ended = false; at = us.coerceIn(0, length); out.seek(at) }
     LifecycleStartEffect(Unit) { onStopOrDispose { play(false) } }
+    // So emenda no seguinte se este chegou inteiro; com erro, fica parado mostrando o motivo.
+    LaunchedEffect(ended, done, fixing, error) { if (ended && !drag && error == null && (done || fixing) && line?.run == true) line.after?.let(line.go) }
+    val view = LocalView.current; DisposableEffect(playing) { view.keepScreenOn = playing; onDispose { view.keepScreenOn = false } }
+    var tools by remember { mutableStateOf(true) }; LaunchedEffect(tools, playing, full.on, drag, started) { if (full.on && tools && playing && started && !drag) { delay(3500); tools = false } }
+    val total = maxOf(clip.seconds, length / 1_000_000)
+    val time = (if (parts != null || line?.run == true) "${clip.begin.plusSeconds(at / 1_000_000).format(HOUR)}  \u00b7  " else "") + "${clock(at / 1_000_000)},${at / 100_000 % 10} de ${clock(total)}"
+    val bar: @Composable () -> Unit = { Slider(if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f, { drag = true; go((it * length).toLong()) }, enabled = length > 0, onValueChangeFinished = { drag = false }) }
+    val keys: @Composable () -> Unit = { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        line?.let { l -> Round(Icons.Rounded.SkipPrevious, l.before?.let { "V\u00eddeo anterior, ${it.begin.format(HOUR)}" } ?: "Sem v\u00eddeo anterior", 52, on = l.before != null) { l.before?.let(l.go) } }
+        Round(Icons.Rounded.Replay5, "Voltar 5 segundos", 52) { go(at - 5_000_000) }
+        Round(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pausar" else "Tocar", 68, true) { play(!playing) }
+        Round(Icons.Rounded.Forward5, "Avan\u00e7ar 5 segundos", 52) { go(at + 5_000_000) }
+        line?.let { l -> Round(Icons.Rounded.SkipNext, l.after?.let { "Pr\u00f3ximo v\u00eddeo, ${it.begin.format(HOUR)}" } ?: "Sem pr\u00f3ximo v\u00eddeo", 52, on = l.after != null) { l.after?.let(l.go) } }
+    } }
+    val tall = LocalConfiguration.current.screenHeightDp.dp * .6f
     Column(Modifier.fillMaxSize()) {
-        Top(clip.begin.format(DateTimeFormatter.ofPattern("dd/MM '\u00e0s' HH:mm:ss")), back)
-        Box(Modifier.fillMaxWidth().aspectRatio(maxOf(ratio, .9f)), Alignment.Center) {
-            Picture(out, ratio, Modifier.fillMaxSize()) { play(!playing) }
+        if (!full.on) Top(clip.begin.format(DateTimeFormatter.ofPattern("dd/MM '\u00e0s' HH:mm:ss")), back)
+        // A caixa nunca passa da tela: a imagem cabe inteira dentro dela, com faixas pretas se precisar.
+        BoxWithConstraints(if (full.on) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) { Box(if (full.on) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(minOf(maxWidth / maxOf(ratio, .9f), tall)), Alignment.Center) {
+            Picture(out, ratio, Modifier.fillMaxSize()) { if (full.on) tools = !tools else play(!playing) }
             if (!started) { still?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }; if (error == null) CircularProgressIndicator() }
-        }
-        Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
-            Slider(if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f, { drag = true; go((it * length).toLong()) }, enabled = length > 0, onValueChangeFinished = { drag = false })
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text((if (parts != null) "${clip.begin.plusSeconds(at / 1_000_000).format(HOUR)}  \u00b7  " else "") + "${clock(at / 1_000_000)},${at / 100_000 % 10} de ${clock(maxOf(clip.seconds, length / 1_000_000))}", color = Moss); if (error == null && !done) Text(if (fixing) "Completando o v\u00eddeo" else if (parts != null) "%.0f MB".format(got / 1048576.0) else "Baixando %.1f MB".format(got / 1048576.0), color = Moss, maxLines = 1) }
-            error?.let { Text(it, color = Alarm) }
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                Round(Icons.Rounded.Replay5, "Voltar 5 segundos", 56) { go(at - 5_000_000) }
-                Round(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pausar" else "Tocar", 72, true) { play(!playing) }
-                Round(Icons.Rounded.Forward5, "Avan\u00e7ar 5 segundos", 56) { go(at + 5_000_000) }
+            if (full.on && (tools || error != null)) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .85f)))).padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 12.dp)) {
+                error?.let { Text(it, color = Alarm) }
+                keys(); bar()
+                Text(time, color = Mist, fontSize = 13.sp)
             }
+            if (!full.on || tools) Surface(full.toggle, Modifier.align(if (full.on) Alignment.TopEnd else Alignment.BottomEnd).padding(10.dp).size(48.dp), shape = CircleShape, color = Night.copy(alpha = .7f), contentColor = Mist) { Box(contentAlignment = Alignment.Center) { Icon(if (full.on) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full.on) "Sair da tela cheia" else "Tela cheia") } }
+        } }
+        if (!full.on) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp), Arrangement.spacedBy(12.dp)) {
+            bar()
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(time, color = Moss); if (error == null && !done) Text(if (fixing) "Completando o v\u00eddeo" else if (parts != null) "%.0f MB".format(got / 1048576.0) else "Baixando %.1f MB".format(got / 1048576.0), color = Moss, maxLines = 1) }
+            error?.let { Text(it, color = Alarm) }
+            keys()
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).padding(4.dp)) {
                 listOf(.25f to "\u00bcx", .5f to "\u00bdx", 1f to "1x", 2f to "2x", 4f to "4x").forEach { (v, t) -> Surface({ speed = v; out.speed = v }, Modifier.weight(1f).heightIn(min = 44.dp).semantics { contentDescription = "Velocidade $t" }, shape = RoundedCornerShape(12.dp), color = if (v == speed) Lamp else Color.Transparent, contentColor = if (v == speed) Night else Mist) { Box(contentAlignment = Alignment.Center) { Text(t, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 16.sp) } } }
             }
@@ -254,5 +288,5 @@ internal fun clock(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s /
     }
 }
 
-@Composable private fun Round(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: Int, strong: Boolean = false, click: () -> Unit) =
-    Surface(click, Modifier.size(size.dp), shape = CircleShape, color = if (strong) Lamp else Panel, contentColor = if (strong) Night else Mist) { Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size((size / 2).dp)) } }
+@Composable private fun Round(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: Int, strong: Boolean = false, on: Boolean = true, click: () -> Unit) =
+    Surface(click, Modifier.size(size.dp), on, CircleShape, if (strong) Lamp else Panel, if (strong) Night else if (on) Mist else Moss.copy(alpha = .4f)) { Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size((size / 2).dp)) } }
