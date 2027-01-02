@@ -49,9 +49,13 @@ class AlertService : Service() {
         fun finish() { running = false; judge.shutdownNow(); uploads.shutdownNow(); interrupt() }
         private val uploads = java.util.concurrent.Executors.newSingleThreadExecutor(); private val uploading = java.util.concurrent.atomic.AtomicBoolean(); private val pressing = java.util.concurrent.atomic.AtomicInteger()
         @Volatile private var nextCopy = 0L; private var askedAgain = 0L
+        @Volatile private var nextLook = 0L; private var copied = true
+        private fun taken() = !running || pressing.get() > 0 || keeping || Keeper.watching > 0 || Cloud.viewing.get() > 0
+        /** Deixa as cenas ja conferidas para quando a tela de gravacoes abrir. */
+        private fun catchUp(link: Camera) { nextLook = System.currentTimeMillis() + try { Snaps.catchUp(this@AlertService, cam.id, link, ::taken) } catch (e: InterruptedException) { 60_000L } catch (e: Throwable) { android.util.Log.w("Guarita", "conferencia", e); 5 * 60_000L } finally { if (pressing.get() == 0) Vision.release() } }
         /** Copia na nuvem. Aviso, conferencia de posicao, video ao vivo e tela de gravacoes tem prioridade sobre ela. */
         private fun backUp(link: Camera) { val c = this@AlertService
-            val wait = try { Cloud.round(c, cam, link) { !running || pressing.get() > 0 || keeping || Keeper.watching > 0 || Cloud.viewing.get() > 0 } }
+            val wait = try { Cloud.round(c, cam, link, ::taken) }
                 catch (e: InterruptedException) { 60_000L } catch (e: Throwable) { android.util.Log.w("Guarita", "nuvem", e); Cloud.failed(c, e); val now = System.currentTimeMillis()
                     if (e is Cloud.NeedsUser && now - askedAgain > 24 * 3_600_000L) { askedAgain = now; post(cam.id.hashCode() + 8, "C\u00f3pia no Google Drive parada", "O Google pediu para autorizar de novo. Abra Ajustar e toque em Conectar.", "outros") }
                     10 * 60_000L }
@@ -70,7 +74,8 @@ class AlertService : Service() {
                     link.onAlert = { a -> val someone = alertText(a.kind) == "Pessoa detectada"; if (someone) { alarm = System.currentTimeMillis(); due = maxOf(due, alarm + back + 60_000) }
                         if (!(keeping && !someone) && queued.compareAndSet(false, true)) { pressing.incrementAndGet(); judge.execute { try { queued.set(false); runCatching { check(l, a) }; Vision.release() } finally { pressing.decrementAndGet(); nextCopy = minOf(nextCopy, System.currentTimeMillis() + 90_000) } } } }
                     link.watchAlerts(); pause = 5_000L; back = runCatching { l.follow().backAfter * 1000L }.getOrDefault(300_000L); due = System.currentTimeMillis() + 90_000; nextCopy = System.currentTimeMillis() + 20_000
-                    while (!down.await(30, java.util.concurrent.TimeUnit.SECONDS)) { if (Cloud.isOn(this@AlertService, cam.id) && System.currentTimeMillis() >= nextCopy && uploading.compareAndSet(false, true)) uploads.execute { try { backUp(l) } finally { uploading.set(false) } }
+                    while (!down.await(30, java.util.concurrent.TimeUnit.SECONDS)) { val t = System.currentTimeMillis(); val look = t >= nextLook; val copy = Cloud.isOn(this@AlertService, cam.id) && t >= nextCopy && !(look && copied) // as duas em fila: uma vez cada
+                        if ((copy || look) && uploading.compareAndSet(false, true)) uploads.execute { try { copied = copy; if (copy) backUp(l) else catchUp(l) } finally { uploading.set(false) } }
                         if (due in 1..System.currentTimeMillis() && Keeper.watching == 0 && Keeper.isOn(this@AlertService, cam.id)) { due = 0; judge.execute { keep(l) } } }
                 } catch (e: InterruptedException) { } catch (e: CameraException) {
                     // Insistir com senha errada bloquearia a conta na camera.

@@ -12,7 +12,7 @@ Nasceu da vontade de usar a câmera de casa em um app sem anúncios. Foi desenvo
 
 - **Ao vivo** em qualidade leve ou HD, com áudio, fala pela câmera e movimento
 - **Aviso quando aparece uma pessoa.** Um modelo de IA confere as fotos no celular antes de tocar, para cachorro não virar alarme
-- **Gravações** separadas em Pessoas, Animais e Tudo, com foto de cada cena, velocidade de ¼x a 4x e tela cheia. Tudo mostra o dia por hora, com imagem; cada hora se abre em intervalos de 5 minutos, e um vídeo segue no outro
+- **Gravações** separadas em Pessoas, Animais e Tudo, com foto de cada cena, velocidade de ¼x a 4x e tela cheia. Tudo mostra o dia por hora, com imagem; cada hora se abre em intervalos de 5 minutos, que mostram o horário de cada movimento e abrem o vídeo nele. Quando a câmera já apagou a foto de uma cena, a IA confere o próprio vídeo
 - **Áreas de passagem e de invasão**, que continuam no lugar quando a câmera gira
 - **Posição principal que se corrige sozinha** quando o motor da câmera perde a conta dos passos
 - **Cópia no Google Drive** só das cenas com pessoa, com limite de espaço e limpeza automática

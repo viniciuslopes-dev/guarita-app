@@ -64,7 +64,7 @@ object Cloud {
         else -> "Sem resposta do Google Drive agora."
     }
     /** So no Wi-Fi sem limite de dados. */
-    private fun freeWifi(c: Context): Boolean { val m = c.getSystemService(ConnectivityManager::class.java); val n = m.getNetworkCapabilities(m.activeNetwork ?: return false) ?: return false
+    internal fun freeWifi(c: Context): Boolean { val m = c.getSystemService(ConnectivityManager::class.java); val n = m.getNetworkCapabilities(m.activeNetwork ?: return false) ?: return false
         return n.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
     private val HOUR = DateTimeFormatter.ofPattern("dd/MM '\u00e0s' HH:mm")
     private val FILE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss")
@@ -116,7 +116,7 @@ object Cloud {
                 sure.firstOrNull { it.startsWith("$key|") }?.split('|')?.let { return Backup.Presence(it[1].toLong(), it[2].toLong()) }; if (key in empty) return null
                 return temp { mp4 -> if (!(fetch(listOf(clip), key, 0, mp4) ?: throw Halt())) return@temp null
                     val told = Snaps.seenPerson(c, cam.id, clip)
-                    val x = (if (mp4.length() == 0L) null else Snaps.personIn(c, mp4) { if (off()) throw Halt() }) ?: if (told) Backup.Presence(0, clip.seconds) else null
+                    val x = (if (mp4.length() == 0L) null else Snaps.personIn(c, clip, mp4) { if (off()) throw Halt() }) ?: if (told) Backup.Presence(0, clip.seconds) else null
                     android.util.Log.i("Guarita", "nuvem: ${clip.begin} de ${clip.seconds} s, " + if (x == null) "sem pessoa" else "pessoa de ${x.first} a ${x.last} s")
                     if (x != null) { sure += "$key|${x.first}|${x.last}"; keep("presenca", sure) } else { empty += key; keep("sempessoa", empty) }; x } }
             for (clip in plan.send) {

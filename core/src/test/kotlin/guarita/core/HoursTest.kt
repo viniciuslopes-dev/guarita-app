@@ -25,4 +25,18 @@ class HoursTest {
         val h = Hours.of((0 until 12).map { clip("$it", 14, it * 5, 0, 300) }, day).single()
         assertEquals((0 until 12).map { it * 5 }, h.map { it.at.minute }); assertEquals((0 until 12).map { "$it" }, h.map { it.clip.file })
     }
+    @Test fun movimentoApareceNoIntervaloCerto() {
+        // Os dois primeiros sao um movimento so, cortado em dois arquivos.
+        val e = listOf(clip("d", 20, 25, 50, 14), clip("c", 20, 16, 30, 11), clip("b", 20, 8, 20, 15), clip("a", 20, 8, 0, 20))
+        fun at(m: Int) = Hours.moves(e, day.atTime(20, m), day.atTime(20, m).plusMinutes(5))
+        assertEquals(listOf(5, 15, 25), (0 until 60 step 5).filter { at(it).isNotEmpty() })
+        val m = at(5).single(); assertEquals(day.atTime(20, 8), m.at); assertEquals("a", m.clip.file); assertEquals(listOf("a", "b"), m.scenes.map { it.file })
+        assertEquals(3, Hours.moves(e, day.atTime(20, 0), day.atTime(20, 0).plusHours(1)).size)
+    }
+    @Test fun movimentoQueAtravessaOIntervaloContinuaNoSeguinte() {
+        val e = listOf(clip("a", 9, 4, 50, 30), clip("b", 9, 9, 40, 21))
+        val m = Hours.moves(e, day.atTime(9, 5), day.atTime(9, 10))
+        assertEquals(listOf(day.atTime(9, 5), day.atTime(9, 9, 40)), m.map { it.at }); assertEquals(day.atTime(9, 5), m[0].clip.begin); assertEquals(day.atTime(9, 5, 20), m[0].clip.end)
+        assertTrue(Hours.moves(e, day.atTime(9, 10), day.atTime(9, 15)).isEmpty()) // sobra de 1 s
+    }
 }

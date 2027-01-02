@@ -31,18 +31,25 @@ object Vision {
     private val animals = 14..23 // classes de animais do COCO
     private var session: OrtSession? = null
 
-    /** Le do cache ou analisa. Bloqueia. */
-    fun look(context: Context, photo: File): Verdict {
-        val prefs = context.getSharedPreferences("visao2", Context.MODE_PRIVATE)
-        prefs.getString(photo.name, null)?.split(';')?.let { p -> runCatching {
+    private fun notes(context: Context) = context.getSharedPreferences("visao2", Context.MODE_PRIVATE)
+    /** O que ja foi visto em [name], sem analisar de novo. */
+    fun known(context: Context, name: String): Verdict? {
+        notes(context).getString(name, null)?.split(';')?.let { p -> runCatching {
             val cut = p.indexOf("V").let { if (it < 0) p.size else it }
             fun rects(t: List<String>) = t.chunked(4).map { b -> RectF(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat()) }
             val boxes = rects(p.subList(2, cut)); val kind = Kind.valueOf(p[0])
             return Verdict(kind, p[1].toFloat(), boxes.firstOrNull(), if (kind == Kind.PERSON) boxes else emptyList(), rects(p.drop(cut + 1)))
         } }
+        return null
+    }
+    fun note(context: Context, name: String, v: Verdict) = notes(context).edit().putString(name, (listOf(v.kind.name, v.score) + v.people.ifEmpty { listOfNotNull(v.box) }.flatMap { listOf(it.left, it.top, it.right, it.bottom) } + "V" + v.vehicles.flatMap { listOf(it.left, it.top, it.right, it.bottom) }).joinToString(";")).apply()
+
+    /** Le do cache ou analisa. Bloqueia. */
+    fun look(context: Context, photo: File): Verdict {
+        known(context, photo.name)?.let { return it }
         val picture = BitmapFactory.decodeFile(photo.path) ?: throw java.io.IOException("foto ilegivel")
         val v = detect(context, picture)
-        prefs.edit().putString(photo.name, (listOf(v.kind.name, v.score) + v.people.ifEmpty { listOfNotNull(v.box) }.flatMap { listOf(it.left, it.top, it.right, it.bottom) } + "V" + v.vehicles.flatMap { listOf(it.left, it.top, it.right, it.bottom) }).joinToString(";")).apply()
+        note(context, photo.name, v)
         return v
     }
 
