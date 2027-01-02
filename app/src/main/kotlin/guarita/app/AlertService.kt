@@ -106,7 +106,7 @@ class AlertService : Service() {
             val recent = System.currentTimeMillis() - lastShown < 30_000
             // Pessoa ja avisada: so continua se a luz ainda nao acendeu para ela.
             if (recent && (System.currentTimeMillis() - lastLit < 60_000 || !Light.isOn(this@AlertService, cam.id) || !Light.mayBeDark(a.time.toLocalTime()))) return
-            val hour = a.time.format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+            val hour = a.time.format(DateTimeFormatter.ofPattern("HH:mm:ss")); val day = a.time.format(DateTimeFormatter.ofPattern("dd/MM '\u00e0s' HH:mm:ss"))
             val title = alertText(a.kind)
             if (title == "Imagem perdida" || title == "C\u00e2mera coberta") { post(cam.id.hashCode() + 2, title, "${cam.name}, \u00e0s $hour"); return }
             // Tudo que demora comeca junto: modelo, cena da luz e busca da foto.
@@ -123,7 +123,7 @@ class AlertService : Service() {
                 val long = loiter.see(now, g.feet, zones); if (loiter.watching(now)) until = minOf(now + 8_000, start + 180_000)
                 if (!long || now - lastStay < 300_000) return
                 lastStay = now; stayed = true; val kept = Snaps.keep(c, cam.id, x); person(kept, "Parado no port\u00e3o"); android.util.Log.i("Guarita", "parado no portao")
-                if (lamp != null && !lit) { lit = lamp.fire(); if (lit) lastLit = now; Light.note(c, if (lit) "\u00daltima vez: $hour, algu\u00e9m parado no port\u00e3o" else "\u00daltima vez: $hour, o NovaDigital n\u00e3o respondeu") } }
+                if (lamp != null && !lit) { lit = lamp.fire(); if (lit) lastLit = now; Light.note(c, if (lit) "\u00daltima vez: $day, algu\u00e9m parado no port\u00e3o" else "\u00daltima vez: $day, o NovaDigital n\u00e3o respondeu") } }
             fun passing(x: Seen, live: Boolean = false): Boolean { if (!zoned) return false; val t = System.currentTimeMillis(); val g = Areas.judge(c, cam.id, x)
                 android.util.Log.i("Guarita", "area: ${g.ground} ${g.name} angulo ${g.found} em ${System.currentTimeMillis() - t} ms")
                 where = g.name; if (g.ground != Ground.CALM) return false; if (live) staying(x, g); x.at?.let(calm::add); if (passer == null) passer = Snaps.keep(c, cam.id, x); return true }
@@ -155,7 +155,7 @@ class AlertService : Service() {
                         if (s === live || s.verdict!!.score >= LIGHT_ALONE) {
                             lit = lamp.fire(); val took = (System.currentTimeMillis() - start) / 1000f; if (lit) lastLit = System.currentTimeMillis()
                             android.util.Log.i("Guarita", "luz: $lit em $took s")
-                            Light.note(c, if (lit) "\u00daltima vez: $hour, comando enviado %.1f s depois do aviso da c\u00e2mera".format(took) else "\u00daltima vez: $hour, o NovaDigital n\u00e3o respondeu")
+                            Light.note(c, if (lit) "\u00daltima vez: $day, comando enviado %.1f s depois do aviso da c\u00e2mera".format(took) else "\u00daltima vez: $day, o NovaDigital n\u00e3o respondeu")
                             if (!lit) post(cam.id.hashCode() + 5, "A luz n\u00e3o acendeu", "O NovaDigital n\u00e3o respondeu. Abra Ajustar e toque em Testar luz.", "outros")
                             break
                         }
